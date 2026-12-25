@@ -37,7 +37,7 @@ Existing setup is based on previously reported successful validations; this docu
 |---|---|---|
 | P1.1 | Rust/Axum workspace, configuration, API health, Kubernetes client, console and CI | Complete |
 | P1.2 | Cluster/node/namespace/workload inventory and owner relationships | Complete |
-| P1.3 | Current CPU/memory metrics, resource aggregation, bounded recent history | Planned |
+| P1.3 | Current CPU/memory metrics, resource aggregation, bounded recent history | Complete |
 | P1.4 | Project views, pod/container details, logs and events | Planned |
 | P1.5 | Networking and persistent storage inventory | Planned |
 | P1.6 | React/TypeScript console, charts, filtering, loading/stale/error states | Planned |
@@ -62,11 +62,17 @@ Existing setup is based on previously reported successful validations; this docu
 - [x] P1.2e implementation — Synchronize nine collections via list/watch with reconnects, relists, polling fallback and per-kind dashboard status.
 - [x] P1.2e live watch verification — Confirmed nine active watches, automatic reconnection and a natural node update after recovery.
 
+### Metrics progress
+
+- [x] P1.3a — Normalize CPU and memory quantities, calculate active pod requests and limits and aggregate by node, workload, project and cluster.
+- [x] P1.3b — Poll node and pod metrics, report freshness and coverage, retain up to 120 checks over 30 minutes and display current values and scoped history.
+- [x] P1.3 live usage verification — Matched CPU and memory against timestamp-aligned Metrics API samples and verified populated history and charts.
+
 ### Completion checklist
 
 - [x] Inventory automatically reflects resource changes.
 - [x] Cluster, nodes, projects (namespace-backed) and workload health are visible.
-- [ ] CPU/memory metrics distinguish capacity, allocatable, requests, limits and actual usage.
+- [x] CPU/memory metrics distinguish capacity, allocatable, requests, limits and actual usage.
 - [ ] Authorized container logs and recent events are accessible.
 - [ ] Services, ingress, endpoints, PVs and PVCs are discoverable.
 - [x] Runtime inventory uses Kubernetes exclusively. Automated tests work offline.
@@ -127,5 +133,10 @@ Existing setup is based on previously reported successful validations; this docu
 | 2026-12-26 | Live node watch returned 403. All nine collections fell back to polling. Confirmed refresh, one node, nine projects, 68 resources and 49 controller links with restricted reads. Proposed adding only `watch` to the existing three rules in deploy/read-only-rbac.yaml. No cluster or RBAC changes. |
 | 2026-12-26 | P1.2e and P1.2 complete. With approval, added only `watch` to the three existing halo-reader rules and renewed the short-lived token. Dashboard showed 9/9 watches, one ready node, nine projects and 68 inventory items. All 28 Rust tests passed. |
 | 2026-12-26 | Closed all nine Kubernetes connections in an isolated local Halo process. All nine entered reconnecting, marked the snapshot stale and recovered automatically in about 1.3 seconds. An independent watch saw a natural node MODIFIED event. Both the dashboard backend and recovered reader advanced at 02:57:21 IST. Readiness returned 200. No workloads changed for testing. |
+| 2026-12-26 | P1.3 live inventory checks matched node capacity, allocatable resources, 16 active pod budgets and project totals. Requests were 750 millicores and 1,420 MiB. All nine watches remained active. Verified dashboard totals and permission warnings. |
+| 2026-12-26 | The cluster advertises metrics.k8s.io/v1beta1. Both reader lists returned 403. Verified gaps in cluster, pod and project history. Proposed the list-only grant in deploy/read-only-rbac.yaml. No cluster changes. |
+| 2026-12-26 | 35 Rust and 15 web tests passed, including offline usage rollups, stale and missing readings, measured zero, retry after denial, sampler shutdown and history eviction. Formatting, lint and builds passed. |
+| 2026-12-26 | P1.3 complete. Added only the approved metrics.k8s.io list permission for nodes and pods to halo-reader. Renewed the short-lived token and restarted the local backend. All nine watches remained active and readiness returned 200. |
+| 2026-12-26 | At 03:17:27 IST, Halo matched the Metrics API for one node (284.068 millicores, 3,348.20 MiB) and 16 active pods (58.317 millicores, 1,633.66 MiB). Verified container readings, five project totals and 45 pod and controller totals. All 53 history series had three consecutive complete samples. Confirmed cluster and Xenon charts in the browser. |
 
 Update milestone status to Planned, In progress, Blocked or Complete as work advances. Mark completed only after verification; record important decisions and blockers alongside dated progress entries.

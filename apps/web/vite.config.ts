@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => {
     server: {
       host: "127.0.0.1",
       proxy: {
-        "^/api/v1/(cluster|projects(/[a-z0-9-]+(/workloads)?)?|pods/[a-z0-9-]+/[a-z0-9.-]+|workloads/[a-z0-9-]+/[a-zA-Z]+/[a-z0-9.-]+)$":
+        "^/api/v1/(cluster|metrics(/history([?]scope=[a-zA-Z0-9./%_-]+)?)?|projects(/[a-z0-9-]+(/workloads)?)?|pods/[a-z0-9-]+/[a-z0-9.-]+|workloads/[a-z0-9-]+/[a-zA-Z]+/[a-z0-9.-]+)$":
           "http://127.0.0.1:" + port,
       },
     },

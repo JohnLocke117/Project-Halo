@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::get,
 };
@@ -14,6 +14,8 @@ pub fn router(provider: impl InventoryProvider + 'static) -> Router {
         .route("/healthz", get(async || "ok"))
         .route("/readyz", get(ready))
         .route("/api/v1/cluster", get(cluster))
+        .route("/api/v1/metrics", get(metrics))
+        .route("/api/v1/metrics/history", get(history))
         .route("/api/v1/projects", get(projects))
         .route("/api/v1/projects/{namespace}", get(project))
         .route(
@@ -23,6 +25,22 @@ pub fn router(provider: impl InventoryProvider + 'static) -> Router {
         .route("/api/v1/workloads/{namespace}/{kind}/{name}", get(workload))
         .route("/api/v1/pods/{namespace}/{name}", get(pod))
         .with_state(Arc::new(provider) as Inventory)
+}
+
+async fn metrics(
+    State(provider): State<Inventory>,
+) -> Result<Json<halo_core::metrics::Metrics>, ApiError> {
+    provider.metrics().map(Json).ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(serde_json::json!({"error":"metrics_initializing"})),
+    ))
+}
+
+async fn history(
+    State(provider): State<Inventory>,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Json<Vec<halo_core::metrics::Point>> {
+    Json(provider.history(params.get("scope").map_or("cluster", String::as_str)))
 }
 
 async fn ready(State(provider): State<Inventory>) -> StatusCode {
@@ -179,6 +197,8 @@ mod tests {
             ("/healthz", 200),
             ("/readyz", 503),
             ("/api/v1/cluster", 503),
+            ("/api/v1/metrics", 503),
+            ("/api/v1/metrics/history", 200),
         ] {
             assert_eq!(request(router(Pending), "GET", path).await.status(), status);
         }
@@ -248,6 +268,8 @@ mod tests {
             "/healthz",
             "/readyz",
             "/api/v1/cluster",
+            "/api/v1/metrics",
+            "/api/v1/metrics/history",
             "/api/v1/projects",
             "/api/v1/projects/team",
             "/api/v1/projects/team/workloads",

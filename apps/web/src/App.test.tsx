@@ -409,3 +409,75 @@ it("distinguishes watch fallback from live synchronization", async () => {
   expect(await screen.findByText(/2 of 2 watches active/)).toBeTruthy();
   expect(screen.getByText(/Live · test-cluster/)).toBeTruthy();
 });
+
+function mountMetrics(denied: boolean) {
+  const sampledAt = new Date().toISOString();
+  const usage = denied
+    ? { cpuMillis: null, memoryBytes: null }
+    : { cpuMillis: 0, memoryBytes: 1048576 };
+  const total = {
+    usage,
+    expected: 1,
+    measured: denied ? 0 : 1,
+    capacity: usage,
+    allocatable: usage,
+    requests: { cpuMillis: 250, memoryBytes: 104857600 },
+    limits: usage,
+  };
+  const status = denied ? "forbidden" : "ready";
+  const metrics = {
+    sampledAt,
+    intervalSeconds: 20,
+    nodeStatus: status,
+    podStatus: status,
+    cluster: total,
+    pods: total,
+    projects: { team: total },
+    nodes: {},
+    workloads: {},
+    containers: {},
+  };
+  const fetcher = vi.fn(async (path: string) =>
+    Response.json(
+      path === "/api/v1/cluster"
+        ? fixture
+        : path === "/api/v1/metrics"
+          ? metrics
+          : [{ sampledAt, ...total }],
+    ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <App />
+    </QueryClientProvider>,
+  );
+  return fetcher;
+}
+it("shows declared budgets and a gap when usage is denied", async () => {
+  mountMetrics(true);
+  expect(
+    await screen.findByText(/Requires list access in metrics.k8s.io/),
+  ).toBeTruthy();
+  expect(screen.getByText("250 m")).toBeTruthy();
+  expect(await screen.findByText("No complete samples yet.")).toBeTruthy();
+  expect(screen.queryByText("0 m")).toBeNull();
+});
+it("plots a measured zero and selects project history", async () => {
+  const fetcher = mountMetrics(false);
+  expect(
+    await screen.findByRole("img", { name: "CPU usage history" }),
+  ).toBeTruthy();
+  expect(screen.getByText("CPU · peak 0 m")).toBeTruthy();
+  expect(screen.getByText("Memory · peak 1 MiB")).toBeTruthy();
+  fireEvent.change(screen.getByRole("combobox"), {
+    target: { value: "project/team" },
+  });
+  expect(
+    await screen.findByRole("img", { name: "Memory usage history" }),
+  ).toBeTruthy();
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/v1/metrics/history?scope=project%2Fteam",
+    expect.anything(),
+  );
+});

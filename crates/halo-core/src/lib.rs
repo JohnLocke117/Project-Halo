@@ -1,7 +1,14 @@
 //! Read-only access to the current inventory snapshot.
+pub mod metrics;
 use serde::Serialize;
 
 pub trait InventoryProvider: Send + Sync {
+    fn metrics(&self) -> Option<metrics::Metrics> {
+        None
+    }
+    fn history(&self, _scope: &str) -> Vec<metrics::Point> {
+        vec![]
+    }
     /// None until an initial snapshot is available.
     fn cluster(&self) -> Option<ClusterSummary>;
 }
@@ -44,6 +51,8 @@ pub struct Workloads {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workload {
+    pub budget: metrics::Budget,
+    pub created_at: Option<String>,
     pub namespace: String,
     pub name: String,
     pub uid: String,
@@ -81,6 +90,7 @@ pub struct Controller {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ContainerInfo {
+    pub budget: metrics::Budget,
     pub name: String,
     pub image: Option<String>,
     pub kind: String,

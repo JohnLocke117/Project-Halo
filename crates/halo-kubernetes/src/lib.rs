@@ -12,11 +12,14 @@ use std::path::Path;
 use tower::filter::FilterLayer;
 
 mod inventory;
+mod metrics;
+mod quantity;
 mod sync;
 mod workloads;
 use tokio::sync::watch;
 
 pub struct Kubernetes {
+    metrics: Option<watch::Receiver<metrics::Store>>,
     current: watch::Receiver<ClusterSummary>,
 }
 
@@ -40,7 +43,15 @@ impl Kubernetes {
             .map_err(|_| "cannot initialize Kubernetes TLS or credentials")?
             .with_layer(&FilterLayer::new(allow_read))
             .build();
-        Self::start(client, name.to_owned()).await
+        let interval = std::env::var("HALO_METRICS_INTERVAL_SECONDS")
+            .unwrap_or_else(|_| "20".into())
+            .parse::<u64>()
+            .ok()
+            .filter(|v| (15..=30).contains(v))
+            .ok_or("HALO_METRICS_INTERVAL_SECONDS must be 15–30")?;
+        let mut source = Self::start(client.clone(), name.to_owned()).await?;
+        source.metrics = Some(metrics::start(client, source.current.clone(), interval));
+        Ok(source)
     }
 
     async fn start(client: kube::Client, name: String) -> Result<Self, &'static str> {
@@ -57,6 +68,15 @@ fn set_projects(snapshot: &mut ClusterSummary, projects: Projects) {
 }
 
 impl InventoryProvider for Kubernetes {
+    fn metrics(&self) -> Option<halo_core::metrics::Metrics> {
+        self.metrics.as_ref()?.borrow().current.clone()
+    }
+    fn history(&self, scope: &str) -> Vec<halo_core::metrics::Point> {
+        self.metrics
+            .as_ref()
+            .map(|rx| rx.borrow().history(scope))
+            .unwrap_or_default()
+    }
     fn cluster(&self) -> Option<ClusterSummary> {
         Some(self.current.borrow().clone())
     }
@@ -78,7 +98,9 @@ fn validate_origin(config: &Config) -> Result<(), &'static str> {
 
 // Inspect the relative request before the client adds its base URL and credentials.
 fn allow_read(request: Request<Body>) -> Result<Request<Body>, &'static str> {
-    if request.method() == Method::GET && sync::allowed(request.uri()) {
+    if request.method() == Method::GET
+        && (sync::allowed(request.uri()) || metrics::allowed(request.uri()))
+    {
         Ok(request)
     } else {
         Err("Kubernetes request outside the Halo read allowlist")

@@ -1,4 +1,6 @@
 mod health;
+use super::quantity::{Quantities, Requirements, add, combine, sum};
+use halo_core::metrics::Budget;
 use halo_core::{ContainerInfo, Controller, Workload};
 
 use k8s_openapi::api::core::v1::ContainerStatus;
@@ -29,6 +31,7 @@ pub(super) struct Item {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Identity {
+    creation_timestamp: Option<String>,
     generation: Option<i64>,
     deletion_timestamp: Option<String>,
     #[serde(rename = "ownerReferences", default)]
@@ -64,6 +67,8 @@ struct Template {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct PodFields {
+    resources: Option<Requirements>,
+    overhead: Option<Quantities>,
     node_name: Option<String>,
     containers: Vec<Container>,
     init_containers: Vec<Container>,
@@ -71,6 +76,9 @@ struct PodFields {
 }
 #[derive(Deserialize)]
 struct Container {
+    resources: Option<Requirements>,
+    #[serde(rename = "restartPolicy")]
+    restart_policy: Option<String>,
     name: String,
     image: Option<String>,
 }
@@ -106,6 +114,58 @@ struct ObservedCondition {
     reason: Option<String>,
 }
 
+impl Container {
+    fn budget(&self) -> Budget {
+        self.resources
+            .as_ref()
+            .map(Requirements::budget)
+            .unwrap_or_default()
+    }
+}
+impl PodFields {
+    fn effective(&self) -> Budget {
+        let mut running = Budget::default();
+        let mut peak = Budget::default();
+        // Restartable init containers remain active through later init stages and app startup.
+        for c in &self.init_containers {
+            let stage = add(running, c.budget());
+            if c.restart_policy.as_deref() == Some("Always") {
+                running = stage;
+            }
+            peak.requests = combine(peak.requests, stage.requests, f64::max);
+            peak.limits = combine(peak.limits, stage.limits, f64::max);
+        }
+        for c in &self.containers {
+            running = add(running, c.budget());
+        }
+        let overrides = self
+            .resources
+            .as_ref()
+            .map(Requirements::budget)
+            .unwrap_or_default();
+        let overhead = self
+            .overhead
+            .as_ref()
+            .map(Quantities::amount)
+            .unwrap_or_default();
+        let effective = |a, b, c| combine(combine(a, b, f64::max), c, |_, v| v);
+        let mut limits = effective(peak.limits, running.limits, overrides.limits);
+        if let Some(v) = limits.cpu_millis.as_mut().filter(|x| **x > 0.) {
+            *v += overhead.cpu_millis.unwrap_or_default();
+        }
+        if let Some(v) = limits.memory_bytes.as_mut().filter(|x| **x > 0.) {
+            *v += overhead.memory_bytes.unwrap_or_default();
+        }
+        Budget {
+            requests: sum(
+                effective(peak.requests, running.requests, overrides.requests),
+                overhead,
+            ),
+            limits,
+        }
+    }
+}
+
 fn containers(
     kind: &str,
     specs: Vec<Container>,
@@ -128,6 +188,7 @@ fn containers(
                 _ => (None, None),
             };
             ContainerInfo {
+                budget: spec.budget(),
                 name: spec.name,
                 image: spec.image,
                 kind: kind.into(),
@@ -159,6 +220,7 @@ pub(super) fn normalize(kind: &str, item: Item) -> Option<Workload> {
     {
         return None;
     }
+    let budget = pod.effective();
     let mut items = containers("init", pod.init_containers, &status.init_container_statuses);
     items.extend(containers(
         "app",
@@ -185,6 +247,8 @@ pub(super) fn normalize(kind: &str, item: Item) -> Option<Workload> {
         return None;
     }
     Some(Workload {
+        budget,
+        created_at: metadata.creation_timestamp,
         health,
         health_reason,
         owner,
@@ -316,4 +380,22 @@ mod tests {
         );
         assert!(items[4].owner.is_none());
     }
+}
+
+#[test]
+fn pod_budget_accounts_for_init_sidecars_overhead_and_pod_overrides() {
+    let p:PodFields=serde_json::from_value(serde_json::json!({
+        "initContainers":[
+            {"name":"side","restartPolicy":"Always","resources":{"requests":{"cpu":"100m"}}},
+            {"name":"init","resources":{"requests":{"cpu":"1"}}}
+        ],
+        "containers":[{"name":"app","resources":{"requests":{"cpu":"500m","memory":"2Mi"},"limits":{"cpu":"1"}}}],
+        "resources":{"requests":{"memory":"4Mi"}},
+        "overhead":{"cpu":"50m","memory":"1Mi"}
+    })).unwrap();
+    let b = p.effective();
+    assert_eq!(b.requests.cpu_millis, Some(1150.));
+    assert_eq!(b.requests.memory_bytes, Some(5242880.));
+    assert_eq!(b.limits.cpu_millis, Some(1050.));
+    assert_eq!(b.limits.memory_bytes, None);
 }

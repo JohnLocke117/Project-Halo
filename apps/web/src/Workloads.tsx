@@ -1,4 +1,6 @@
+import { ResourceLine, type Budget } from "./Metrics";
 type Container = {
+  budget?: Budget;
   name: string;
   image: string | null;
   kind: "app" | "init" | "ephemeral";
@@ -243,6 +245,7 @@ function Branch({
         {item.healthReason}
         {pod && " · Node " + (item.node ?? "Unscheduled")}
       </p>
+      <ResourceLine scope="workloads" id={item.uid} />
       {pod ? (
         containers
       ) : (
@@ -306,6 +309,12 @@ function Containers({ item }: { item: Workload }) {
           <code className="break-all text-xs text-slate-400">
             {c.image ?? "Image unavailable"}
           </code>
+          <ResourceLine
+            scope="workloads"
+            id={item.uid}
+            container={c.name}
+            budget={c.budget}
+          />
         </div>
       ))}
     </>

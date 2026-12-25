@@ -1,3 +1,4 @@
+import { MetricsProvider, MetricsPanel, ResourceLine } from "./Metrics";
 import {
   counts,
   HealthSummary,
@@ -6,7 +7,7 @@ import {
   validInventory,
   type Inventory,
 } from "./Workloads";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 type Resources = { cpu: string | null; memory: string | null };
 type NodeInfo = {
@@ -100,6 +101,7 @@ async function loadCluster(signal: AbortSignal): Promise<Cluster> {
 }
 
 export function App() {
+  const client = useQueryClient();
   const { data, error, isFetching, refetch } = useQuery({
     queryKey: ["cluster"],
     queryFn: ({ signal }) => loadCluster(signal),
@@ -146,7 +148,10 @@ export function App() {
           <button
             className="ml-auto cursor-pointer rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800 disabled:opacity-60"
             disabled={isFetching}
-            onClick={() => void refetch()}
+            onClick={() => {
+              void refetch();
+              void client.invalidateQueries({ queryKey: ["metrics"] });
+            }}
           >
             {isFetching ? "Refreshing…" : "Refresh"}
           </button>
@@ -190,7 +195,11 @@ export function App() {
             </ul>
           </details>
         )}
-        {data && <Overview cluster={data} />}
+        {data && (
+          <MetricsProvider>
+            <Overview cluster={data} />
+          </MetricsProvider>
+        )}
       </section>
     </main>
   );
@@ -244,6 +253,7 @@ function Overview({ cluster }: { cluster: Cluster }) {
           Inventory unavailable for {workloads.unavailable.join(", ")}
         </p>
       )}
+      <MetricsPanel />
       <ProjectList projects={cluster.projects} workloads={workloads} />
       {nodes.items.length === 0 ? (
         <p className="mt-6">No nodes discovered.</p>
@@ -270,7 +280,10 @@ function NodeCard({ node }: { node: NodeInfo }) {
   return (
     <article className="mt-5 rounded-2xl border border-slate-800 bg-slate-900 p-6">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="break-all text-xl font-semibold">{node.name}</h2>
+        <div>
+          <h2 className="break-all text-xl font-semibold">{node.name}</h2>
+          <ResourceLine scope="nodes" id={node.name} />
+        </div>
         <span className={node.ready ? "text-teal-300" : "text-amber-300"}>
           {node.ready === null ? "Unknown" : node.ready ? "Ready" : "Not ready"}
         </span>
@@ -408,6 +421,7 @@ function ProjectList({
                     {item.phase ?? "Unknown"}
                   </span>
                 </summary>
+                <ResourceLine scope="projects" id={item.namespace} />
                 {workloads ? (
                   <WorkloadList data={workloads} namespace={item.namespace} />
                 ) : (

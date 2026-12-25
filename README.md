@@ -32,6 +32,7 @@ The server reads environment variables directly. See [.env.example](.env.example
 | `HALO_MODE` | unset | Choose `kubeconfig` or `in-cluster`. Missing or unknown modes fail startup. |
 | `HALO_KUBECONFIG` | unset | Explicit file path required in kubeconfig mode. |
 | `HALO_KUBE_CONTEXT` | unset | Exact context name required in kubeconfig mode. |
+| `HALO_METRICS_INTERVAL_SECONDS` | `20` | Integer between 15 and 30 seconds. |
 | `HALO_BIND` | `127.0.0.1:8787` | Loopback IP with a nonzero port. Keep the unauthenticated API local. |
 
 - `kubeconfig` reads the named context from the specified file. Use a dedicated bearer token in the selected user entry and a trusted CA. Client keys, exec plugins, impersonation and alternative auth providers are rejected. There is no ambient kubeconfig or current-context fallback.
@@ -39,9 +40,9 @@ The server reads environment variables directly. See [.env.example](.env.example
 
 ## Inventory and permissions
 
-The proposed [reader role](deploy/read-only-rbac.yaml) grants only cluster-wide `list` and `watch` on core nodes, namespaces and pods, apps/v1 deployments, StatefulSets, DaemonSets and ReplicaSets, and batch/v1 Jobs and CronJobs. Halo does not apply permissions. Restrict access to the reader credential because Kubernetes returns full object specs. The Halo API excludes environment variables, raw annotations, command arguments and container messages.
+The proposed [reader role](deploy/read-only-rbac.yaml) grants cluster-wide `list` and `watch` on core nodes, namespaces and pods, apps/v1 deployments, StatefulSets, DaemonSets and ReplicaSets, and batch/v1 Jobs and CronJobs. The separate metrics rule grants only `list` on `nodes` and `pods` in `metrics.k8s.io`. Halo does not apply permissions. Restrict access to the reader credential because Kubernetes returns full object specs. The Halo API excludes environment variables, raw annotations, command arguments and container messages.
 
-The client permits only verified HTTPS GET requests for these nine collections, with a 500-item limit and ten-second timeout per list. Incomplete pages are rejected. The initial node list must succeed. Each collection starts a watch from its list resource version. Changes update the in-memory inventory and ownership links. Watches resume from the last event or bookmark on stream closure. Repeated interruptions, stream errors and expired resource versions trigger a fresh list. Retry delays grow from one to 30 seconds.
+The client permits only verified HTTPS GET requests for the nine inventory collections and two metrics lists, with a 500-item limit and ten-second timeout per list. Incomplete pages are rejected. The initial node list must succeed. Each collection starts a watch from its list resource version. Changes update the in-memory inventory and ownership links. Watches resume from the last event or bookmark on stream closure. Repeated interruptions, stream errors and expired resource versions trigger a fresh list. Retry delays grow from one to 30 seconds.
 
 The console reads the cached snapshot every 30 seconds or on manual refresh. Expand **Inventory sync** to see each collection's status from the cluster API's `synchronization` field. If Kubernetes denies a watch or the list lacks a usable resource version, Halo polls that collection every 30 seconds and retries the watch after each successful list. To enable streaming on an existing list-only deployment, add `watch` to the three existing ClusterRole rules. Keep the service account and binding unchanged.
 
@@ -49,6 +50,15 @@ The console reads the cached snapshot every 30 seconds or on manual refresh. Exp
 - `GET /api/v1/projects` lists one project per namespace. `GET /api/v1/projects/{namespace}` looks up the same cached data and returns 404 for an absent namespace. Neither requires an individual Kubernetes GET permission.
 - Project names prefer the `halo.io/display-name` annotation, then the same label, then the namespace name. Names starting with `kube-` are marked as system namespaces. Raw labels and annotations are excluded.
 - Failed namespace reads clear projects and leave the count null. Project endpoints return 403 for permission denial or 503 for other failures. Node inventory remains available. The next successful list restores projects automatically. Restart the backend with renewed restricted credentials after local token expiry.
+
+## CPU and memory
+
+Halo polls the cluster's advertised Metrics API version, `metrics.k8s.io/v1beta1`, through two fixed GET paths. Sampling starts immediately and retries after each configured interval. The console checks the cache every 15 seconds. Denied metrics leave inventory, capacity and configured budgets available. Once a reader has the additional list permission, the next successful sample restores usage automatically.
+
+- `GET /api/v1/metrics` returns the latest check, source status, oldest accepted measurement per total and measured/expected counts. CPU is in millicores and memory in bytes. Missing values are null. Readings older than 60 seconds or more than 10 seconds in the future are excluded. Partial usage sums cover only the measured subset.
+- `GET /api/v1/metrics/history` returns ordered usage points. Choose `scope=cluster` (default, all nodes), `pods`, `node/<name>`, `project/<namespace>` or `workload/<uid>` (including pods). History stays in memory for up to 30 minutes and 120 checks. Restarting the server clears it. The chart leaves gaps for incomplete coverage.
+- Cluster usage sums node measurements and includes system processes. Pod usage sums reported containers separately. Each nonterminal pod contributes once to its namespace and once to each resolved ancestor. Totals exclude controller templates, completed pods and failed pods. Unscheduled pods count toward project demand. Node budgets include only assigned pods.
+- Requests and declared limits use the larger of concurrent app demand and peak init demand per resource, including restartable init sidecars. Pod-level declarations override the corresponding values. Overhead increases requests and positive limits. Missing limits stay unset, so sums of declared limits are not ceilings for the entire cluster. These figures use pod specs and do not model in-place resize transitions.
 
 ## Explore workloads
 
