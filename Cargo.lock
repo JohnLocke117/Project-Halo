@@ -367,9 +367,12 @@ name = "halo-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "halo-core",
  "halo-kubernetes",
+ "serde",
  "serde_json",
+ "subtle",
  "tokio",
  "tower",
  "tracing",

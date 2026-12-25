@@ -1,4 +1,5 @@
 mod config;
+mod inspection;
 mod routes;
 
 use config::Mode;
@@ -11,16 +12,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_max_level(tracing::Level::INFO)
         .init();
     let (address, mode) = config::load()?;
-    let (app, source) = match mode {
-        Mode::Kubeconfig { path, context } => (
-            routes::router(Kubernetes::from_file(&path, &context).await?),
-            "kubeconfig",
-        ),
-        Mode::InCluster => (
-            routes::router(Kubernetes::in_cluster().await?),
-            "in-cluster",
-        ),
+    let (provider, source) = match mode {
+        Mode::Kubeconfig { path, context } => {
+            (Kubernetes::from_file(&path, &context).await?, "kubeconfig")
+        }
+        Mode::InCluster => (Kubernetes::in_cluster().await?, "in-cluster"),
     };
+    let protected = inspection::router(provider.inspector())?;
+    let app = routes::router(provider).merge(protected);
     let listener = TcpListener::bind(address).await?;
     tracing::info!(%address, mode = source, "Halo listening");
     axum::serve(listener, app)

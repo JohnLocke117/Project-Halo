@@ -156,3 +156,24 @@ pub enum SyncState {
     Forbidden,
     Unavailable,
 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentEvents {
+    pub items: Vec<ClusterEvent>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClusterEvent {
+    pub uid: String,
+    pub object_uid: Option<String>,
+    pub kind: String,
+    pub name: String,
+    pub level: String,
+    pub reason: String,
+    pub message: String,
+    pub count: i32,
+    pub last_seen: Option<String>,
+}

@@ -481,3 +481,97 @@ it("plots a measured zero and selects project history", async () => {
     expect.anything(),
   );
 });
+
+const inspectionKey = "a".repeat(64);
+async function inspectPod() {
+  window.history.replaceState(null, "", "#/projects/team/pods/worker");
+  const fetcher = mount(
+    Response.json({
+      ...projectSnapshot,
+      workloads: { items: [pod], forbidden: [], unavailable: [] },
+    }),
+  );
+  expect(await screen.findByText("Pod inspection")).toBeTruthy();
+  expect(await screen.findByLabelText("Container")).toBeTruthy();
+  expect(screen.queryByText("Load logs")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Local inspection key"), {
+    target: { value: inspectionKey },
+  });
+  fireEvent.click(screen.getByText("Enable reads"));
+  expect(screen.getByText("Load logs")).toBeTruthy();
+  window.history.replaceState(null, "", "/");
+  return fetcher;
+}
+
+it("loads only selected logs, filters them locally and clears sensitive text", async () => {
+  const fetcher = await inspectPod();
+  fetcher.mockResolvedValueOnce(
+    Response.json({ text: "first line\nsecond line", truncated: false }),
+  );
+  fireEvent.click(screen.getByLabelText("Previous instance"));
+  fireEvent.click(screen.getByText("Load logs"));
+  expect(await screen.findByText(/first line/)).toBeTruthy();
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/v1/pods/team/worker/logs?container=server&tail=100&previous=true",
+    expect.objectContaining({
+      cache: "no-store",
+      headers: { Authorization: "Bearer " + inspectionKey },
+    }),
+  );
+  fireEvent.change(screen.getByLabelText("Filter loaded lines"), {
+    target: { value: "SECOND" },
+  });
+  expect(screen.queryByText(/first line/)).toBeNull();
+  expect(screen.getByText("second line")).toBeTruthy();
+  fireEvent.click(screen.getByText("Lock and clear"));
+  expect(screen.queryByText(/second line/)).toBeNull();
+});
+it("isolates events by pod UID and filters loaded events", async () => {
+  const fetcher = await inspectPod();
+  const event = {
+    uid: "1",
+    objectUid: "uid",
+    reason: "BackOff",
+    name: "worker",
+    kind: "Pod",
+    count: 2,
+    level: "Warning",
+    message: "Retrying",
+  };
+  fetcher.mockResolvedValueOnce(
+    Response.json({
+      items: [
+        event,
+        { ...event, uid: "2", objectUid: "old", message: "Old pod" },
+        { ...event, uid: "3", level: "Normal", message: "Started" },
+      ],
+      truncated: true,
+    }),
+  );
+  fireEvent.click(screen.getByText("Load events"));
+  expect(await screen.findByText("Retrying")).toBeTruthy();
+  expect(screen.queryByText("Old pod")).toBeNull();
+  fireEvent.click(screen.getByLabelText("Warnings only"));
+  expect(screen.queryByText("Started")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Search loaded events"), {
+    target: { value: "unknown" },
+  });
+  expect(screen.getByText("No matching events.")).toBeTruthy();
+});
+it("displays Kubernetes denial and processes bounded SSE frames", async () => {
+  const fetcher = await inspectPod();
+  fetcher.mockResolvedValueOnce(
+    Response.json({ error: "kubernetes_forbidden" }, { status: 403 }),
+  );
+  fireEvent.click(screen.getByText("Load logs"));
+  expect(await screen.findByText(/Kubernetes denied/)).toBeTruthy();
+  fetcher.mockResolvedValueOnce(
+    new Response(
+      'event: line\ndata: "sample\\n"\n\nevent: end\ndata: complete\n\n',
+      { headers: { "content-type": "text/event-stream" } },
+    ),
+  );
+  fireEvent.click(screen.getByText("Follow for 60s"));
+  expect(await screen.findByText("Stream ended · complete")).toBeTruthy();
+  expect(screen.getByText("sample")).toBeTruthy();
+});

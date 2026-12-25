@@ -38,7 +38,7 @@ Existing setup is based on previously reported successful validations; this docu
 | P1.1 | Rust/Axum workspace, configuration, API health, Kubernetes client, console and CI | Complete |
 | P1.2 | Cluster/node/namespace/workload inventory and owner relationships | Complete |
 | P1.3 | Current CPU/memory metrics, resource aggregation, bounded recent history | Complete |
-| P1.4 | Project views, pod/container details, logs and events | Planned |
+| P1.4 | Project views, pod/container details, logs and events | Complete |
 | P1.5 | Networking and persistent storage inventory | Planned |
 | P1.6 | React/TypeScript console, charts, filtering, loading/stale/error states | Planned |
 | P1.7 | Tests, authentication, least-privilege RBAC, images, GitOps manifests and private deployment | Planned |
@@ -68,12 +68,19 @@ Existing setup is based on previously reported successful validations; this docu
 - [x] P1.3b — Poll node and pod metrics, report freshness and coverage, retain up to 120 checks over 30 minutes and display current values and scoped history.
 - [x] P1.3 live usage verification — Matched CPU and memory against timestamp-aligned Metrics API samples and verified populated history and charts.
 
+### Inspection progress
+
+- [x] P1.4a — Project detail pages with workload health, hierarchy, pod navigation and resource totals.
+- [x] P1.4b — Inspect pod placement, ownership, creation time and individual container state, restarts, image and resources.
+- [x] P1.4c implementation — Protect bounded current and previous logs, cancellable SSE and recent namespace events. Filter loaded messages and correlate pod events by UID.
+- [x] P1.4 live content verification — Verified protected snapshots, new streamed lines, cancellation and recent events. Tested project filters with live event metadata. Per-user authentication remains required before deployment.
+
 ### Completion checklist
 
 - [x] Inventory automatically reflects resource changes.
 - [x] Cluster, nodes, projects (namespace-backed) and workload health are visible.
 - [x] CPU/memory metrics distinguish capacity, allocatable, requests, limits and actual usage.
-- [ ] Authorized container logs and recent events are accessible.
+- [x] Authorized container logs and recent events are accessible.
 - [ ] Services, ingress, endpoints, PVs and PVCs are discoverable.
 - [x] Runtime inventory uses Kubernetes exclusively. Automated tests work offline.
 - [ ] Stale, unavailable and partial data are represented honestly.
@@ -138,5 +145,11 @@ Existing setup is based on previously reported successful validations; this docu
 | 2026-12-26 | 35 Rust and 15 web tests passed, including offline usage rollups, stale and missing readings, measured zero, retry after denial, sampler shutdown and history eviction. Formatting, lint and builds passed. |
 | 2026-12-26 | P1.3 complete. Added only the approved metrics.k8s.io list permission for nodes and pods to halo-reader. Renewed the short-lived token and restarted the local backend. All nine watches remained active and readiness returned 200. |
 | 2026-12-26 | At 03:17:27 IST, Halo matched the Metrics API for one node (284.068 millicores, 3,348.20 MiB) and 16 active pods (58.317 millicores, 1,633.66 MiB). Verified container readings, five project totals and 45 pod and controller totals. All 53 history series had three consecutive complete samples. Confirmed cluster and Xenon charts in the browser. |
+| 2026-12-26 | P1.4 live inventory matched nine projects, 19 pods and 23 containers using restricted reads. Verified Xenon project and pod views in the browser, all nine watches active and metrics ready. |
+| 2026-12-26 | Logs, follow and events returned 401 without the local key and Kubernetes 403 with it. Checked invalid selections and no-store responses. The local example proposes the two scoped RBAC rules. No cluster changes. |
+| 2026-12-26 | Offline tests cover normalized event ordering, object UID filtering, bounded previous logs, stream framing, lock and clear, timeouts, cancellation and concurrency. |
+| 2026-12-26 | P1.4 complete. Added only the approved core get on pods/log and list on events to halo-reader and renewed the short-lived token. All nine inventory watches were active, pod metrics ready and readiness HTTP 200. |
+| 2026-12-26 | Matched a three-line Xenon snapshot byte for byte. Argo CD follow delivered a new timestamped line after 21.7 seconds. Four concurrent streams blocked a fifth read with 429. Closing one released its slot in under a second. All three endpoints rejected missing keys with 401. |
+| 2026-12-26 | Retrieved events for all nine namespaces. Six Argo CD Application events matched core event records in newest-first order. Eight namespaces were empty. Checked project search and warning filters with live metadata and messages removed. No pod events were present, so pod UID filtering remains covered by offline tests. |
 
 Update milestone status to Planned, In progress, Blocked or Complete as work advances. Mark completed only after verification; record important decisions and blockers alongside dated progress entries.

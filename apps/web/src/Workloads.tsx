@@ -20,7 +20,8 @@ const tones = {
 type Health = keyof typeof tones;
 const states = Object.keys(tones) as Health[];
 
-type Workload = {
+export type Workload = {
+  createdAt?: string | null;
   health: Health;
   healthReason: string;
   owner: { uid: string; name: string; kind: string; resolved: boolean } | null;
@@ -232,6 +233,14 @@ function Branch({
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="text-xs font-semibold text-teal-300">{item.kind}</span>
         <h3 className="break-all font-medium">{item.name}</h3>
+        {pod && (
+          <a
+            className="text-xs text-teal-300 hover:underline"
+            href={"#/projects/" + item.namespace + "/pods/" + item.name}
+          >
+            Inspect pod
+          </a>
+        )}
         <Badge health={item.health} />
         <span className="ml-auto text-slate-300">
           {pod

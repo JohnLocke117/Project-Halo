@@ -5,6 +5,9 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde.workspace = true
+subtle = "2.6"
+futures-util = { version="0.3",default-features=false,features=["std","io"] }
 halo-core.workspace = true
 halo-kubernetes = { path = "../halo-kubernetes" }
 axum = "0.8"
@@ -15,3 +18,4 @@ tracing-subscriber = "0.3"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+tokio = { version = "1", features = ["test-util"] }

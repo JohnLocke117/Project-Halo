@@ -1,4 +1,4 @@
-# Review only. Assumes a dedicated halo namespace. P1.3 inventory and metrics.
+# Review only. Assumes a dedicated halo namespace. P1.4 inventory, metrics and inspection.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -21,6 +21,14 @@ rules:
     verbs: ["list", "watch"]
   - apiGroups: ["metrics.k8s.io"]
     resources: ["nodes", "pods"]
+    verbs: ["list"]
+  # Optional for inspection across all projects. For selected projects only,
+  # grant these two rules through namespace Roles and RoleBindings instead.
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events"]
     verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

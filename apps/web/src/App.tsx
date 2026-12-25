@@ -1,3 +1,5 @@
+import { useState, useEffect } from "react";
+import { Inspection } from "./Inspection";
 import { MetricsProvider, MetricsPanel, ResourceLine } from "./Metrics";
 import {
   counts,
@@ -101,6 +103,18 @@ async function loadCluster(signal: AbortSignal): Promise<Cluster> {
 }
 
 export function App() {
+  const [hash, setHash] = useState(window.location.hash);
+  useEffect(() => {
+    const update = () => {
+      setHash(window.location.hash);
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
+  const route = hash.match(
+    /^#\/projects\/([a-z0-9-]+)(?:\/pods\/([a-z0-9.-]+))?$/,
+  );
   const client = useQueryClient();
   const { data, error, isFetching, refetch } = useQuery({
     queryKey: ["cluster"],
@@ -108,6 +122,10 @@ export function App() {
     refetchInterval: 30000,
     retry: false,
   });
+  const project =
+    data?.projects.status === "ready"
+      ? data.projects.items.find((p) => p.namespace === route?.[1])
+      : undefined;
   const states = Object.values(data?.synchronization ?? {});
   const label =
     error || data?.stale
@@ -138,7 +156,11 @@ export function App() {
       <section className="mx-auto max-w-5xl px-6 py-12">
         <div className="mb-8 flex flex-wrap items-center gap-4">
           <h1 className="text-3xl font-semibold tracking-tight">
-            Cluster inventory
+            {route
+              ? route[2]
+                ? "Pod inspection"
+                : "Project details"
+              : "Cluster inventory"}
           </h1>
           {data && (
             <span className="rounded-full bg-teal-400/10 px-3 py-1 text-sm text-teal-200">
@@ -197,7 +219,26 @@ export function App() {
         )}
         {data && (
           <MetricsProvider>
-            <Overview cluster={data} />
+            {!route ? (
+              <Overview cluster={data} />
+            ) : project && data.workloads ? (
+              <Inspection
+                key={hash}
+                namespace={project.namespace}
+                displayName={project.displayName}
+                system={project.system}
+                phase={project.phase}
+                inventory={data.workloads}
+                podName={route[2]}
+              />
+            ) : (
+              <p>
+                Project or inventory unavailable.{" "}
+                <a className="text-teal-300" href="#">
+                  Back to inventory
+                </a>
+              </p>
+            )}
           </MetricsProvider>
         )}
       </section>
@@ -421,6 +462,12 @@ function ProjectList({
                     {item.phase ?? "Unknown"}
                   </span>
                 </summary>
+                <a
+                  className="inline-block py-2 text-sm text-teal-300 hover:underline"
+                  href={"#/projects/" + item.namespace}
+                >
+                  Open project
+                </a>
                 <ResourceLine scope="projects" id={item.namespace} />
                 {workloads ? (
                   <WorkloadList data={workloads} namespace={item.namespace} />

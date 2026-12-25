@@ -217,6 +217,7 @@ pub(super) async fn start(client: Client, name: String) -> Result<Kubernetes, &'
         });
     }
     Ok(Kubernetes {
+        client,
         current,
         metrics: None,
     })

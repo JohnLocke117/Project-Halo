@@ -32,6 +32,7 @@ The server reads environment variables directly. See [.env.example](.env.example
 | `HALO_MODE` | unset | Choose `kubeconfig` or `in-cluster`. Missing or unknown modes fail startup. |
 | `HALO_KUBECONFIG` | unset | Explicit file path required in kubeconfig mode. |
 | `HALO_KUBE_CONTEXT` | unset | Exact context name required in kubeconfig mode. |
+| `HALO_INSPECTION_KEY_FILE` | unset | Private file containing 64 random hexadecimal characters. Omit to disable log and event access. |
 | `HALO_METRICS_INTERVAL_SECONDS` | `20` | Integer between 15 and 30 seconds. |
 | `HALO_BIND` | `127.0.0.1:8787` | Loopback IP with a nonzero port. Keep the unauthenticated API local. |
 
@@ -40,9 +41,9 @@ The server reads environment variables directly. See [.env.example](.env.example
 
 ## Inventory and permissions
 
-The proposed [reader role](deploy/read-only-rbac.yaml) grants cluster-wide `list` and `watch` on core nodes, namespaces and pods, apps/v1 deployments, StatefulSets, DaemonSets and ReplicaSets, and batch/v1 Jobs and CronJobs. The separate metrics rule grants only `list` on `nodes` and `pods` in `metrics.k8s.io`. Halo does not apply permissions. Restrict access to the reader credential because Kubernetes returns full object specs. The Halo API excludes environment variables, raw annotations, command arguments and container messages.
+The proposed [reader role](deploy/read-only-rbac.yaml) grants cluster-wide `list` and `watch` on core nodes, namespaces and pods, apps/v1 deployments, StatefulSets, DaemonSets and ReplicaSets, and batch/v1 Jobs and CronJobs. The separate metrics rule grants only `list` on `nodes` and `pods` in `metrics.k8s.io`. The optional inspection rules below are also included in the example. Halo does not apply permissions. Restrict access to the reader credential because Kubernetes returns full object specs. The Halo API excludes environment variables, raw annotations, command arguments and container messages.
 
-The client permits only verified HTTPS GET requests for the nine inventory collections and two metrics lists, with a 500-item limit and ten-second timeout per list. Incomplete pages are rejected. The initial node list must succeed. Each collection starts a watch from its list resource version. Changes update the in-memory inventory and ownership links. Watches resume from the last event or bookmark on stream closure. Repeated interruptions, stream errors and expired resource versions trigger a fresh list. Retry delays grow from one to 30 seconds.
+The client permits only verified HTTPS GET requests for the nine inventory collections, two metrics lists and the scoped inspection routes below. Lists have a 500-item limit and ten-second timeout per list. Incomplete pages are rejected. The initial node list must succeed. Each collection starts a watch from its list resource version. Changes update the in-memory inventory and ownership links. Watches resume from the last event or bookmark on stream closure. Repeated interruptions, stream errors and expired resource versions trigger a fresh list. Retry delays grow from one to 30 seconds.
 
 The console reads the cached snapshot every 30 seconds or on manual refresh. Expand **Inventory sync** to see each collection's status from the cluster API's `synchronization` field. If Kubernetes denies a watch or the list lacks a usable resource version, Halo polls that collection every 30 seconds and retries the watch after each successful list. To enable streaming on an existing list-only deployment, add `watch` to the three existing ClusterRole rules. Keep the service account and binding unchanged.
 
@@ -88,6 +89,31 @@ Each resource includes `health` and a short `healthReason`. Halo derives both fr
 | Unknown | Missing status, no eligible DaemonSet nodes or unconfirmed CronJob outcome |
 
 The dashboard groups health counts by top-level workload. Child resources are assessed independently. Degraded or unavailable children trigger a separate warning even when the parent meets its target. If a collection is missing or an owner cannot be resolved, the affected summary shows incomplete coverage. A stale snapshot retains its last observed health.
+
+## Project and pod inspection
+
+Expand a project, choose **Open project** and select a pod to inspect placement, owner, health and container details. Use the container selector for status, image, restarts, configured resources and measured usage. These views use cached inventory and metrics.
+
+**Local development only.** Logs and event messages can contain sensitive text. The inspection endpoints require a separate shared bearer key. Anyone with the key can read all logs and events allowed to the reader. Keep the console and API on loopback. Deployment still requires authenticated per-user authorization for the whole application.
+
+To enable inspection, generate a key outside the repository and export its file path before starting the backend in the same terminal.
+
+```sh
+export HALO_INSPECTION_KEY_FILE="$(mktemp)"
+openssl rand -hex 32 > "$HALO_INSPECTION_KEY_FILE"
+```
+
+Keep the file private (0600). Enter its contents in **Protected inspection** and choose **Enable reads**. On macOS, `pbcopy < "$HALO_INSPECTION_KEY_FILE"` copies it without printing it. Never paste a cluster token. The browser keeps the key in component memory and sends it in the Authorization header on explicit reads. **Lock and clear** or leave the view to discard the session and cancel pending reads. Change the file and restart to rotate the key.
+
+The [example role](deploy/read-only-rbac.yaml) includes core `get` on `pods/log` and core `list` on `events` for all projects. For narrower access, omit these two ClusterRole rules and grant them with a Role and RoleBinding in each approved namespace. Neither permission allows writes. Existing inventory and metrics permissions remain unchanged.
+
+| Protected GET route | Behavior |
+|---|---|
+| `/api/v1/projects/{namespace}/events` | Sort the first page of up to 500 core Events by latest observation. Return up to 100 with a truncation indicator and up to 2,048 characters per message. Pod views match object UID within that sample. |
+| `/api/v1/pods/{namespace}/{name}/logs?container=app&tail=100&previous=false` | Timestamped snapshot for one inventoried container. Tail defaults to 100 and accepts 1–500. Set previous to true for a previous instance. |
+| `/api/v1/pods/{namespace}/{name}/logs/stream?container=app&tail=100` | Current instance only. SSE sends JSON strings in line events and a final end event. Stop or disconnect to cancel. |
+
+The backend allows four concurrent inspection reads, up to 64 KiB per log response and 60 seconds of follow time. Opening a read and collecting a snapshot each have a ten-second timeout. Responses specify `no-store`. Filters search only the loaded sample. Halo does not persist logs or events. Missing key configuration disables inspection, an invalid key returns 401 and Kubernetes permission denial returns 403.
 
 ## Verify
 

@@ -11,6 +11,8 @@ use secrecy::ExposeSecret;
 use std::path::Path;
 use tower::filter::FilterLayer;
 
+mod inspection;
+pub use inspection::{Inspector, LogOptions, ReadError};
 mod inventory;
 mod metrics;
 mod quantity;
@@ -19,11 +21,15 @@ mod workloads;
 use tokio::sync::watch;
 
 pub struct Kubernetes {
+    client: kube::Client,
     metrics: Option<watch::Receiver<metrics::Store>>,
     current: watch::Receiver<ClusterSummary>,
 }
 
 impl Kubernetes {
+    pub fn inspector(&self) -> Inspector {
+        Inspector::new(self.client.clone(), self.current.clone())
+    }
     pub async fn from_file(path: &Path, context: &str) -> Result<Self, &'static str> {
         let file = Kubeconfig::read_from(path).map_err(|_| "cannot read Halo kubeconfig")?;
         Self::connect(local_config(file, context).await?, context).await
@@ -99,7 +105,9 @@ fn validate_origin(config: &Config) -> Result<(), &'static str> {
 // Inspect the relative request before the client adds its base URL and credentials.
 fn allow_read(request: Request<Body>) -> Result<Request<Body>, &'static str> {
     if request.method() == Method::GET
-        && (sync::allowed(request.uri()) || metrics::allowed(request.uri()))
+        && (sync::allowed(request.uri())
+            || metrics::allowed(request.uri())
+            || inspection::allowed(request.uri()))
     {
         Ok(request)
     } else {

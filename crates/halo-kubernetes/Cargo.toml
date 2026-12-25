@@ -8,7 +8,7 @@ publish.workspace = true
 halo-core.workspace = true
 serde.workspace = true
 serde_json = "1"
-futures-util = {version="0.3",default-features=false,features=["std"]}
+futures-util = {version="0.3",default-features=false,features=["std","io"]}
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 kube = "5.3"
 k8s-openapi = { version = "0.29", features = ["latest"] }
