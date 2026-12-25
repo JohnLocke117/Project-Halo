@@ -13,7 +13,7 @@ Halo is a Rust-based private cloud management platform for discovering, observin
 | Phase | Focus | Status |
 |---|---|---|
 | 0 | Private cloud foundation | Complete (baseline) |
-| 1 | Read-only visibility and inventory | Planned — current focus |
+| 1 | Read-only visibility and inventory | In progress |
 | 2 | Operational controls and GitOps integration | Planned |
 | 3 | Persistent observability and alerting | Planned |
 | 4 | Host telemetry, multiple nodes and infrastructure management | Planned |
@@ -35,13 +35,21 @@ Existing setup is based on previously reported successful validations; this docu
 
 | Milestone | Deliverable | Status |
 |---|---|---|
-| P1.1 | Rust/Axum workspace, configuration, API health, mock provider, Kubernetes client | Planned |
+| P1.1 | Rust/Axum workspace, configuration, API health, mock provider, Kubernetes client | In progress |
 | P1.2 | Cluster/node/namespace/workload inventory and owner relationships | Planned |
 | P1.3 | Current CPU/memory metrics, resource aggregation, bounded recent history | Planned |
 | P1.4 | Project views, pod/container details, logs and events | Planned |
 | P1.5 | Networking and persistent storage inventory | Planned |
 | P1.6 | React/TypeScript console, charts, filtering, loading/stale/error states | Planned |
 | P1.7 | Tests, authentication, least-privilege RBAC, images, GitOps manifests and private deployment | Planned |
+
+### Foundation progress
+
+- [x] P1.1a — Initialise workspace and web app, verify formatting, lint and builds.
+- [x] P1.1b — Validate configuration, process health, readiness and shutdown.
+- [x] P1.1c — Serve deterministic mock inventory without cluster access.
+- [ ] P1.1d — Add restricted Kubernetes client configuration.
+- [ ] P1.1e — Connect console to mock API and add CI.
 
 ### Completion checklist
 
@@ -50,7 +58,7 @@ Existing setup is based on previously reported successful validations; this docu
 - [ ] CPU/memory metrics distinguish capacity, allocatable, requests, limits and actual usage.
 - [ ] Authorized container logs and recent events are accessible.
 - [ ] Services, ingress, endpoints, PVs and PVCs are discoverable.
-- [ ] Mock data mode works without cluster access.
+- [x] Mock data mode works without cluster access.
 - [ ] Stale, unavailable and partial data are represented honestly.
 - [ ] No cluster mutation, secrets access or pod exec permissions.
 - [ ] Halo is authenticated and privately accessible; rollout verified through existing GitOps pipeline.
@@ -85,5 +93,8 @@ Existing setup is based on previously reported successful validations; this docu
 |---|---|
 | Dec 2026 | Phase 0 baseline validated through Xenon CI/CD and cluster deployment. |
 | 2026-12-26 | Phase 1 scope defined; implementation pending. |
+| 2026-12-26 | P1.1a verified with Cargo build, rustfmt, Clippy, frontend formatting, ESLint and TypeScript/Vite production build. |
+| 2026-12-26 | P1.1b verified with config and router tests, loopback health 200, readiness 503 before inventory and clean SIGTERM exit. |
+| 2026-12-26 | P1.1c verified with five passing server tests and a loopback smoke test using a nonexistent kubeconfig. Mock readiness returned 200 and the cluster endpoint served the demo summary. |
 
 Update milestone status to Planned, In progress, Blocked or Complete as work advances. Mark completed only after verification; record important decisions and blockers alongside dated progress entries.
