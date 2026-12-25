@@ -12,7 +12,7 @@ fn resources(values: Option<BTreeMap<String, Quantity>>) -> Resources {
     }
 }
 
-fn normalize(node: Node) -> Result<NodeInfo, &'static str> {
+pub(super) fn normalize(node: Node) -> Result<NodeInfo, &'static str> {
     let status = node.status.unwrap_or_default();
     let conditions: Vec<_> = status
         .conditions
@@ -87,31 +87,25 @@ pub(super) fn snapshot(name: &str, nodes: Vec<Node>) -> Result<ClusterSummary, &
         workloads: None,
         observed_at: Some(jiff::Timestamp::now().to_string()),
         stale: false,
+        synchronization: Default::default(),
     })
 }
 
-pub(super) fn projects(namespaces: Vec<k8s_openapi::api::core::v1::Namespace>) -> Projects {
-    let mut items = Vec::with_capacity(namespaces.len());
-    for ns in namespaces {
-        let Some(namespace) = ns.metadata.name.filter(|name| !name.is_empty()) else {
-            return Projects::Unavailable;
-        };
-        let display_name = [ns.metadata.annotations, ns.metadata.labels]
-            .into_iter()
-            .flatten()
-            .find_map(|mut fields| {
-                fields
-                    .remove("halo.io/display-name")
-                    .filter(|s| !s.trim().is_empty())
-            })
-            .unwrap_or_else(|| namespace.clone());
-        items.push(Project {
-            system: namespace.starts_with("kube-"),
-            phase: ns.status.and_then(|s| s.phase),
-            namespace,
-            display_name,
-        });
-    }
-    items.sort_by(|a, b| a.namespace.cmp(&b.namespace));
-    Projects::Ready { items }
+pub(super) fn project(ns: k8s_openapi::api::core::v1::Namespace) -> Option<Project> {
+    let namespace = ns.metadata.name.filter(|n| !n.is_empty())?;
+    let display_name = [ns.metadata.annotations, ns.metadata.labels]
+        .into_iter()
+        .flatten()
+        .find_map(|mut fields| {
+            fields
+                .remove("halo.io/display-name")
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or_else(|| namespace.clone());
+    Some(Project {
+        system: namespace.starts_with("kube-"),
+        phase: ns.status.and_then(|s| s.phase),
+        namespace,
+        display_name,
+    })
 }

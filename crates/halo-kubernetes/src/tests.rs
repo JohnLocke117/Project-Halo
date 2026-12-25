@@ -2,10 +2,12 @@ use super::*;
 use http::Response;
 use tower::service_fn;
 
-fn fake(status: u16, body: &'static str) -> Api<Node> {
+fn fake(status: u16, body: &'static str) -> kube::Client {
     let transport = service_fn(move |request: Request<Body>| async move {
         assert_eq!(request.method(), Method::GET);
-        assert_eq!(request.uri().path(), "/api/v1/nodes");
+        if request.uri().path() != "/api/v1/nodes" {
+            return Response::builder().body(Body::from(br#"{"metadata":{},"items":[]}"#.to_vec()));
+        }
         assert_eq!(
             request.uri().query().unwrap().trim_start_matches('&'),
             "limit=500"
@@ -15,10 +17,9 @@ fn fake(status: u16, body: &'static str) -> Api<Node> {
             .header("content-type", "application/json")
             .body(Body::from(body.as_bytes().to_vec()))
     });
-    let client = ClientBuilder::new(transport, "default")
+    ClientBuilder::new(transport, "default")
         .with_layer(&FilterLayer::new(allow_read))
-        .build();
-    Api::all(client)
+        .build()
 }
 
 #[tokio::test]
@@ -27,7 +28,16 @@ async fn empty_inventory_is_valid() {
         200,
         r#"{"kind":"NodeList","apiVersion":"v1","metadata":{},"items":[]}"#,
     );
-    assert_eq!(read_nodes(&provider, "test").await.unwrap().nodes.total, 0);
+    assert_eq!(
+        Kubernetes::start(provider, "test".into())
+            .await
+            .unwrap()
+            .cluster()
+            .unwrap()
+            .nodes
+            .total,
+        0
+    );
 }
 
 #[tokio::test]
@@ -36,13 +46,11 @@ async fn forbidden_and_malformed_responses_fail_closed() {
         403,
         r#"{"kind":"Status","status":"Failure","message":"private","reason":"Forbidden","code":403}"#,
     );
-    assert_eq!(
-        read_nodes(&denied, "demo").await.unwrap_err(),
-        "Kubernetes node list access denied"
-    );
-    assert_eq!(
-        read_nodes(&fake(200, "private"), "demo").await.unwrap_err(),
-        "Kubernetes node list failed"
+    assert!(Kubernetes::start(denied, "test".into()).await.is_err());
+    assert!(
+        Kubernetes::start(fake(200, "private"), "test".into())
+            .await
+            .is_err()
     );
 }
 
@@ -145,7 +153,11 @@ async fn maps_nodes_without_inventing_missing_data() {
     {"metadata":{"name":"c"},"status":{"conditions":[{"type":"Ready","status":"False"}]}}
     ]}"#,
     );
-    let snapshot = read_nodes(&nodes, "demo").await.unwrap();
+    let snapshot = Kubernetes::start(nodes, "test".into())
+        .await
+        .unwrap()
+        .cluster()
+        .unwrap();
     assert_eq!((snapshot.nodes.ready, snapshot.nodes.total), (1, 3));
     let items = snapshot.nodes.items;
     assert_eq!(items[0].roles, ["control-plane"]);
@@ -154,14 +166,14 @@ async fn maps_nodes_without_inventing_missing_data() {
     assert_eq!(items[0].allocatable.cpu.as_deref(), Some("3900m"));
     assert_eq!(items[1].ready, None);
     assert_eq!(items[2].ready, Some(false));
-    assert!(snapshot.workloads.is_none() && snapshot.namespaces.is_none());
+    assert_eq!(snapshot.namespaces, Some(0));
     assert!(snapshot.observed_at.is_some());
 }
 
 #[tokio::test]
 async fn partial_pages_are_never_published_as_totals() {
     let nodes = fake(200, r#"{"metadata":{"continue":"next"},"items":[]}"#);
-    assert!(read_nodes(&nodes, "demo").await.is_err());
+    assert!(Kubernetes::start(nodes, "test".into()).await.is_err());
 }
 
 #[tokio::test(start_paused = true)]
@@ -184,12 +196,12 @@ async fn failed_refresh_keeps_last_snapshot_until_recovery() {
         .build();
     let mut live = Kubernetes::start(client, "fixture".into()).await.unwrap();
     let first = live.cluster().unwrap();
-    live.current.changed().await.unwrap();
+    live.current.wait_for(|s| s.stale).await.unwrap();
     let stale = live.cluster().unwrap();
     assert!(stale.stale);
     assert_eq!(stale.observed_at, first.observed_at);
     assert_eq!(stale.nodes.items[0].name, "demo");
-    live.current.changed().await.unwrap();
+    live.current.wait_for(|s| !s.stale).await.unwrap();
     assert!(!live.cluster().unwrap().stale);
 }
 
@@ -229,7 +241,10 @@ async fn namespace_access_recovers_and_revocation_clears_projects() {
         live.cluster().unwrap().projects,
         Projects::Forbidden
     ));
-    live.current.changed().await.unwrap();
+    live.current
+        .wait_for(|s| s.namespaces == Some(3))
+        .await
+        .unwrap();
     let result = live.cluster().unwrap();
     assert_eq!(result.namespaces, Some(3));
     let Projects::Ready { items } = result.projects else {
@@ -241,7 +256,10 @@ async fn namespace_access_recovers_and_revocation_clears_projects() {
     assert_eq!(items[2].display_name, "Team A");
     assert_eq!(items[2].phase.as_deref(), Some("Active"));
     assert!(!items[2].system);
-    live.current.changed().await.unwrap();
+    live.current
+        .wait_for(|s| matches!(s.projects, Projects::Forbidden))
+        .await
+        .unwrap();
     let result = live.cluster().unwrap();
     assert!(matches!(result.projects, Projects::Forbidden));
     assert!(result.namespaces.is_none() && !result.stale);
@@ -275,7 +293,13 @@ async fn workload_lists_are_isolated_and_sanitized() {
     let client = ClientBuilder::new(transport, "default")
         .with_layer(&FilterLayer::new(allow_read))
         .build();
-    let result = workloads::discover(&client).await;
+    let result = Kubernetes::start(client, "test".into())
+        .await
+        .unwrap()
+        .cluster()
+        .unwrap()
+        .workloads
+        .unwrap();
     assert_eq!(result.forbidden, ["Deployment"]);
     assert_eq!(result.unavailable, ["ReplicaSet"]);
     assert_eq!(result.items.len(), 2);

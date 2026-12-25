@@ -1,5 +1,6 @@
 import {
   counts,
+  HealthSummary,
   ProjectCounts,
   WorkloadList,
   validInventory,
@@ -32,7 +33,15 @@ type Projects =
   | { status: "ready"; items: Project[] }
   | { status: "forbidden" | "unavailable" };
 
+type SyncState =
+  | "connecting"
+  | "watching"
+  | "polling"
+  | "reconnecting"
+  | "forbidden"
+  | "unavailable";
 type Cluster = {
+  synchronization?: Record<string, SyncState>;
   projects: Projects;
   name: string;
   mode: "kubernetes";
@@ -97,6 +106,19 @@ export function App() {
     refetchInterval: 30000,
     retry: false,
   });
+  const states = Object.values(data?.synchronization ?? {});
+  const label =
+    error || data?.stale
+      ? "Last snapshot"
+      : states.includes("reconnecting")
+        ? "Reconnecting"
+        : states.includes("unavailable") || states.includes("forbidden")
+          ? "Partial"
+          : states.includes("connecting")
+            ? "Connecting"
+            : states.includes("polling")
+              ? "Polling"
+              : "Live";
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800">
@@ -118,7 +140,7 @@ export function App() {
           </h1>
           {data && (
             <span className="rounded-full bg-teal-400/10 px-3 py-1 text-sm text-teal-200">
-              {data.stale || error ? "Last snapshot" : "Live"} · {data.name}
+              {label} · {data.name}
             </span>
           )}
           <button
@@ -141,6 +163,32 @@ export function App() {
                 ? error.message
                 : "Unable to load inventory. Check the Halo API and refresh."}
           </p>
+        )}
+        {data?.synchronization && (
+          <details className="mb-5 text-sm text-slate-300">
+            <summary className="cursor-pointer">
+              Inventory sync · {states.filter((s) => s === "watching").length}{" "}
+              of {states.length} watches active
+            </summary>
+            {states.includes("polling") && (
+              <p className="mt-2 text-amber-200">
+                Watch unavailable. Halo refreshes affected collections every 30
+                seconds.
+              </p>
+            )}
+            {states.includes("reconnecting") && (
+              <p className="mt-2 text-amber-200">
+                Reconnecting. Affected collections may be stale.
+              </p>
+            )}
+            <ul className="mt-2 grid gap-2 sm:grid-cols-3">
+              {Object.entries(data.synchronization).map(([kind, state]) => (
+                <li key={kind}>
+                  {kind} · {state}
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
         {data && <Overview cluster={data} />}
       </section>
@@ -167,8 +215,8 @@ function Overview({ cluster }: { cluster: Cluster }) {
                   : "Discovered",
             ],
             [
-              "Workload controllers",
-              totals?.controllers ?? "—",
+              "Top-level workloads",
+              totals?.roots ?? "—",
               totals
                 ? (totals.pods ?? "—") + (totals.pods === 1 ? " pod" : " pods")
                 : "Unavailable",
@@ -185,6 +233,7 @@ function Overview({ cluster }: { cluster: Cluster }) {
           </div>
         ))}
       </dl>
+      {workloads && <HealthSummary data={workloads} />}
       {workloads && workloads.forbidden.length > 0 && (
         <p className="mt-4 text-amber-200">
           Permission denied for {workloads.forbidden.join(", ")}
@@ -202,9 +251,9 @@ function Overview({ cluster }: { cluster: Cluster }) {
         nodes.items.map((node) => <NodeCard key={node.name} node={node} />)
       )}
       <p className="mt-5 text-sm text-slate-400">
-        Refreshes every 30 seconds
+        Console refreshes every 30 seconds
         {cluster.observedAt &&
-          " · Observed " + new Date(cluster.observedAt).toLocaleString()}
+          " · Nodes observed " + new Date(cluster.observedAt).toLocaleString()}
       </p>
     </>
   );

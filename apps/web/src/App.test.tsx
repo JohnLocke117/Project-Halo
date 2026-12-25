@@ -166,6 +166,9 @@ const projectSnapshot = {
   },
 };
 const pod = {
+  health: "Progressing",
+  healthReason: "Pod starting",
+  owner: null,
   namespace: "team",
   kind: "Pod",
   uid: "uid",
@@ -212,7 +215,7 @@ it("expands a project with separate controller and pod counts and scoped contain
   expect(screen.queryByText("unrelated")).toBeNull();
   expect(screen.getByText(/ContainerCreating/)).toBeTruthy();
   expect(screen.getByText(/Restarts 3/)).toBeTruthy();
-  expect(screen.getByText("ReplicaSets (1)")).toBeTruthy();
+  expect(screen.getByText("revision")).toBeTruthy();
   expect(screen.getByText("0 / 0 ready")).toBeTruthy();
   expect(screen.getAllByText("server:v2")).toHaveLength(2);
 });
@@ -231,6 +234,178 @@ it("retains visible pods and suppresses incomplete totals", async () => {
     await screen.findByText(/Permission denied for Deployment/),
   ).toBeTruthy();
   expect(screen.getByText(/Inventory unavailable for Job/)).toBeTruthy();
-  expect(screen.getByText(/— controllers/)).toBeTruthy();
+  expect(screen.getByText(/— workloads/)).toBeTruthy();
   expect(screen.getByText("worker")).toBeTruthy();
+});
+
+it("nests active revisions and pods by UID while folding only empty scaled-down branches", async () => {
+  const deployment = {
+    ...pod,
+    kind: "Deployment",
+    uid: "d",
+    name: "web",
+    desired: 1,
+    ready: 1,
+  };
+  const revision = {
+    ...deployment,
+    kind: "ReplicaSet",
+    uid: "r",
+    name: "revision",
+    owner: { kind: "Deployment", name: "web", uid: "d", resolved: true },
+  };
+  const child = {
+    ...pod,
+    owner: { kind: "ReplicaSet", name: "revision", uid: "r", resolved: true },
+  };
+  const inactive = {
+    ...revision,
+    name: "previous",
+    uid: "old",
+    desired: 0,
+    ready: 0,
+  };
+  mount(
+    Response.json({
+      ...projectSnapshot,
+      workloads: {
+        items: [child, inactive, deployment, revision],
+        forbidden: [],
+        unavailable: [],
+      },
+    }),
+  );
+  fireEvent.click(await screen.findByText("Team A"));
+  expect(screen.getByText(/1 workload · 1 pod/)).toBeTruthy();
+  const root = screen.getByRole("listitem", { name: "Deployment web" });
+  const parent = screen.getByRole("listitem", { name: "ReplicaSet revision" });
+  expect(root.contains(parent)).toBe(true);
+  expect(parent.contains(screen.getByText("worker"))).toBe(true);
+  expect(screen.getAllByText("worker")).toHaveLength(1);
+  const folded = screen.getByText("Scaled-down ReplicaSets (1)");
+  expect(folded.closest("details")?.open).toBe(false);
+  fireEvent.click(folded);
+  expect(
+    screen.getByRole("listitem", { name: "ReplicaSet previous" }),
+  ).toBeTruthy();
+});
+
+it("keeps an unresolved pod visible without attaching it to a replacement", async () => {
+  const orphan = {
+    ...pod,
+    owner: { kind: "ReplicaSet", uid: "old", name: "same", resolved: false },
+  };
+  mount(
+    Response.json({
+      ...projectSnapshot,
+      workloads: {
+        items: [
+          orphan,
+          { ...pod, uid: "new", kind: "ReplicaSet", name: "same" },
+        ],
+        forbidden: [],
+        unavailable: [],
+      },
+    }),
+  );
+  fireEvent.click(await screen.findByText("Team A"));
+  expect(
+    screen.getByText(/Unresolved owner · ReplicaSet \/ same/),
+  ).toBeTruthy();
+  expect(
+    screen
+      .getByRole("listitem", { name: "ReplicaSet same" })
+      .contains(screen.getByText("worker")),
+  ).toBe(false);
+  expect(screen.getByText(/— workloads/)).toBeTruthy();
+});
+
+it("summarizes only roots, shows child failures and explains suspended revisions", async () => {
+  const root = {
+    ...pod,
+    kind: "Deployment",
+    uid: "root",
+    name: "web",
+    health: "Healthy",
+    healthReason: "Target replicas ready",
+    desired: 1,
+    ready: 1,
+  };
+  const rev = {
+    ...root,
+    kind: "ReplicaSet",
+    uid: "rev",
+    name: "revision",
+    owner: { uid: "root", kind: "Deployment", name: "web", resolved: true },
+  };
+  const old = {
+    ...rev,
+    uid: "old",
+    name: "old",
+    desired: 0,
+    ready: 0,
+    health: "Suspended",
+    healthReason: "Scaled to zero",
+  };
+  const failed = {
+    ...pod,
+    owner: { uid: "rev", kind: "ReplicaSet", name: "revision", resolved: true },
+    health: "Degraded",
+    healthReason: "Container repeatedly crashing",
+  };
+  mount(
+    Response.json({
+      ...projectSnapshot,
+      workloads: {
+        items: [root, rev, old, failed],
+        forbidden: [],
+        unavailable: [],
+      },
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Workload health" });
+  expect(panel.textContent).toContain("1 Healthy");
+  expect(panel.textContent).not.toContain("Suspended");
+  expect(panel.textContent).toContain("child resources in team");
+  fireEvent.click(screen.getByText("Team A"));
+  expect(screen.getByText("Degraded")).toBeTruthy();
+  expect(screen.getByText(/Container repeatedly crashing/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Scaled-down ReplicaSets (1)"));
+  expect(screen.getByText("Scaled to zero")).toBeTruthy();
+});
+it("does not report a healthy total when a collection is missing", async () => {
+  mount(
+    Response.json({
+      ...projectSnapshot,
+      workloads: {
+        items: [{ ...pod, health: "Healthy" }],
+        forbidden: [],
+        unavailable: ["Job"],
+      },
+    }),
+  );
+  const panel = await screen.findByRole("region", { name: "Workload health" });
+  expect(panel.textContent).toContain("Incomplete inventory");
+  expect(panel.textContent).not.toContain("Healthy");
+});
+
+it("distinguishes watch fallback from live synchronization", async () => {
+  const fetcher = mount(
+    Response.json({
+      ...fixture,
+      synchronization: { Node: "watching", Pod: "polling" },
+    }),
+  );
+  expect(await screen.findByText(/Polling · test-cluster/)).toBeTruthy();
+  fireEvent.click(screen.getByText(/1 of 2 watches active/));
+  expect(screen.getByText("Pod · polling")).toBeTruthy();
+  fetcher.mockResolvedValueOnce(
+    Response.json({
+      ...fixture,
+      synchronization: { Node: "watching", Pod: "watching" },
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByText(/2 of 2 watches active/)).toBeTruthy();
+  expect(screen.getByText(/Live · test-cluster/)).toBeTruthy();
 });

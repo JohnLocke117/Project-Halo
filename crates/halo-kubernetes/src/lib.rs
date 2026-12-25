@@ -1,18 +1,18 @@
 //! The raw client never leaves this module.
 use halo_core::{ClusterSummary, InventoryProvider, Projects};
 use http::{Method, Request};
-use k8s_openapi::api::core::v1::{Namespace, Node};
+
 use kube::{
-    Api, Config,
-    api::ListParams,
+    Config,
     client::{Body, ClientBuilder},
     config::{KubeConfigOptions, Kubeconfig},
 };
 use secrecy::ExposeSecret;
-use std::{path::Path, time::Duration};
+use std::path::Path;
 use tower::filter::FilterLayer;
 
 mod inventory;
+mod sync;
 mod workloads;
 use tokio::sync::watch;
 
@@ -44,36 +44,7 @@ impl Kubernetes {
     }
 
     async fn start(client: kube::Client, name: String) -> Result<Self, &'static str> {
-        let nodes = Api::all(client.clone());
-        let namespaces = Api::all(client.clone());
-        let mut initial = read_nodes(&nodes, &name).await?;
-        let (projects, workloads) =
-            tokio::join!(read_projects(&namespaces), workloads::discover(&client));
-        set_projects(&mut initial, projects);
-        initial.workloads = Some(workloads);
-        let (tx, current) = watch::channel(initial);
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = tx.closed() => break,
-                    _ = tokio::time::sleep(Duration::from_secs(30)) => {}
-                }
-                let (snapshot, projects, inventory) = tokio::join!(
-                    read_nodes(&nodes, &name),
-                    read_projects(&namespaces),
-                    workloads::discover(&client)
-                );
-                tx.send_modify(|current| {
-                    match snapshot {
-                        Ok(next) => *current = next,
-                        Err(_) => current.stale = true,
-                    }
-                    set_projects(current, projects);
-                    current.workloads = Some(inventory);
-                });
-            }
-        });
-        Ok(Self { current })
+        sync::start(client, name).await
     }
 }
 
@@ -83,38 +54,6 @@ fn set_projects(snapshot: &mut ClusterSummary, projects: Projects) {
         _ => None,
     };
     snapshot.projects = projects;
-}
-
-async fn read_projects(api: &Api<Namespace>) -> Projects {
-    let params = ListParams::default().limit(500);
-    match tokio::time::timeout(Duration::from_secs(10), api.list(&params)).await {
-        Ok(Ok(list)) if list.metadata.continue_.as_deref().is_none_or(str::is_empty) => {
-            inventory::projects(list.items)
-        }
-        Ok(Err(kube::Error::Api(status))) if status.code == 403 => Projects::Forbidden,
-        _ => Projects::Unavailable,
-    }
-}
-
-async fn read_nodes(nodes: &Api<Node>, name: &str) -> Result<ClusterSummary, &'static str> {
-    let params = ListParams::default().limit(500);
-    match tokio::time::timeout(Duration::from_secs(10), nodes.list(&params)).await {
-        Ok(Ok(list))
-            if list
-                .metadata
-                .continue_
-                .as_deref()
-                .is_some_and(|c| !c.is_empty()) =>
-        {
-            Err("incomplete Kubernetes node list")
-        }
-        Ok(Ok(list)) => inventory::snapshot(name, list.items),
-        Ok(Err(kube::Error::Api(status))) if matches!(status.code, 401 | 403) => {
-            Err("Kubernetes node list access denied")
-        }
-        Ok(Err(_)) => Err("Kubernetes node list failed"),
-        Err(_) => Err("Kubernetes node list timed out"),
-    }
 }
 
 impl InventoryProvider for Kubernetes {
@@ -139,17 +78,7 @@ fn validate_origin(config: &Config) -> Result<(), &'static str> {
 
 // Inspect the relative request before the client adds its base URL and credentials.
 fn allow_read(request: Request<Body>) -> Result<Request<Body>, &'static str> {
-    let uri = request.uri().to_string();
-    if request.method() == Method::GET
-        && (workloads::COLLECTIONS.iter().any(|(_, path)| *path == uri)
-            || matches!(
-                uri.as_str(),
-                "/api/v1/nodes?&limit=500"
-                    | "/api/v1/nodes?limit=500"
-                    | "/api/v1/namespaces?&limit=500"
-                    | "/api/v1/namespaces?limit=500"
-            ))
-    {
+    if request.method() == Method::GET && sync::allowed(request.uri()) {
         Ok(request)
     } else {
         Err("Kubernetes request outside the Halo read allowlist")

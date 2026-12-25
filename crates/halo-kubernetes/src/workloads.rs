@@ -1,10 +1,11 @@
-use halo_core::{ContainerInfo, Workload, Workloads};
-use http::Request;
+mod health;
+use halo_core::{ContainerInfo, Controller, Workload};
+
 use k8s_openapi::api::core::v1::ContainerStatus;
-use kube::Client;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
+
 use serde::Deserialize;
-use std::time::Duration;
-use tokio::task::JoinSet;
+use std::collections::HashMap;
 
 // The same fixed collection paths drive discovery and the transport allowlist.
 pub(super) const COLLECTIONS: [(&str, &str); 7] = [
@@ -19,23 +20,19 @@ pub(super) const COLLECTIONS: [(&str, &str); 7] = [
 
 // Deserialize only the fields needed for inventory. Never forward raw specs.
 #[derive(Deserialize)]
-struct Page {
-    metadata: PageMeta,
-    items: Vec<Item>,
-}
-#[derive(Deserialize)]
-struct PageMeta {
-    r#continue: Option<String>,
-}
-#[derive(Deserialize)]
-struct Item {
+pub(super) struct Item {
     metadata: Identity,
     spec: Spec,
     #[serde(default)]
     status: Status,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Identity {
+    generation: Option<i64>,
+    deletion_timestamp: Option<String>,
+    #[serde(rename = "ownerReferences", default)]
+    owner_references: Vec<OwnerReference>,
     uid: String,
     name: String,
     namespace: String,
@@ -43,6 +40,7 @@ struct Identity {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Spec {
+    paused: Option<bool>,
     replicas: Option<i32>,
     schedule: Option<String>,
     suspend: Option<bool>,
@@ -79,6 +77,18 @@ struct Container {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct Status {
+    observed_generation: Option<i64>,
+    conditions: Vec<ObservedCondition>,
+    replicas: Option<i32>,
+    updated_replicas: Option<i32>,
+    available_replicas: Option<i32>,
+    updated_number_scheduled: Option<i32>,
+    number_available: Option<i32>,
+    current_revision: Option<String>,
+    update_revision: Option<String>,
+    start_time: Option<String>,
+    last_schedule_time: Option<jiff::Timestamp>,
+    last_successful_time: Option<jiff::Timestamp>,
     phase: Option<String>,
     ready_replicas: Option<i32>,
     number_ready: Option<i32>,
@@ -86,6 +96,14 @@ struct Status {
     container_statuses: Vec<ContainerStatus>,
     init_container_statuses: Vec<ContainerStatus>,
     ephemeral_container_statuses: Vec<ContainerStatus>,
+}
+
+#[derive(Deserialize)]
+struct ObservedCondition {
+    #[serde(rename = "type")]
+    kind: String,
+    status: String,
+    reason: Option<String>,
 }
 
 fn containers(
@@ -122,7 +140,8 @@ fn containers(
         .collect()
 }
 
-fn normalize(kind: &str, item: Item) -> Option<Workload> {
+pub(super) fn normalize(kind: &str, item: Item) -> Option<Workload> {
+    let (health, health_reason) = health::derive(kind, &item);
     let Item {
         metadata,
         spec,
@@ -151,7 +170,24 @@ fn normalize(kind: &str, item: Item) -> Option<Workload> {
         pod.ephemeral_containers,
         &status.ephemeral_container_statuses,
     ));
+    let mut controllers = metadata
+        .owner_references
+        .into_iter()
+        .filter(|r| r.controller == Some(true));
+    let owner = controllers.next().map(|r| Controller {
+        uid: r.uid,
+        name: r.name,
+        kind: r.kind,
+        resolved: false,
+    });
+    // Malformed metadata must never select an arbitrary controller.
+    if controllers.next().is_some() {
+        return None;
+    }
     Some(Workload {
+        health,
+        health_reason,
+        owner,
         name: metadata.name,
         namespace: metadata.namespace,
         uid: metadata.uid,
@@ -166,59 +202,118 @@ fn normalize(kind: &str, item: Item) -> Option<Workload> {
     })
 }
 
-pub(super) async fn discover(client: &Client) -> Workloads {
-    let mut tasks = JoinSet::new();
-    for (kind, path) in COLLECTIONS {
-        let client = client.clone();
-        tasks.spawn(async move {
-            let request = Request::get(path)
-                .body(Vec::new())
-                .expect("fixed collection path");
-            (
-                kind,
-                tokio::time::timeout(Duration::from_secs(10), client.request::<Page>(request))
-                    .await,
-            )
-        });
-    }
-    let mut result = Workloads {
-        items: vec![],
-        forbidden: vec![],
-        unavailable: vec![],
-    };
-    while let Some(task) = tasks.join_next().await {
-        let Ok((kind, response)) = task else {
-            result.unavailable.push("Unknown".into());
-            continue;
-        };
-        match response {
-            Ok(Ok(page))
-                if page
-                    .metadata
-                    .r#continue
-                    .as_deref()
-                    .is_none_or(str::is_empty) =>
-            {
-                match page
-                    .items
-                    .into_iter()
-                    .map(|item| normalize(kind, item))
-                    .collect::<Option<Vec<_>>>()
-                {
-                    Some(items) => result.items.extend(items),
-                    None => result.unavailable.push(kind.into()),
-                }
-            }
-            Ok(Err(kube::Error::Api(error))) if error.code == 403 => {
-                result.forbidden.push(kind.into())
-            }
-            _ => result.unavailable.push(kind.into()),
+// Resolve once after all concurrent collections finish. Only native controller
+// edges supported by this inventory are traversable, keeping the tree acyclic.
+pub(super) fn resolve_owners(items: &mut [Workload]) {
+    for item in items.iter_mut() {
+        if let Some(owner) = &mut item.owner {
+            owner.resolved = false;
         }
     }
-    result
-        .items
-        .sort_by(|a, b| (&a.namespace, &a.kind, &a.name).cmp(&(&b.namespace, &b.kind, &b.name)));
-    result.forbidden.sort();
-    result.unavailable.sort();
-    result
+    let by_uid: HashMap<_, _> = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (item.uid.clone(), index))
+        .collect();
+    for index in 0..items.len() {
+        let child = &items[index];
+        let Some(owner) = &child.owner else { continue };
+        let Some(&parent_index) = by_uid.get(&owner.uid) else {
+            continue;
+        };
+        let parent = &items[parent_index];
+        let resolved = parent.namespace == child.namespace
+            && parent.kind == owner.kind
+            && parent.name == owner.name
+            && matches!(
+                (parent.kind.as_str(), child.kind.as_str()),
+                ("Deployment", "ReplicaSet")
+                    | ("CronJob", "Job")
+                    | ("ReplicaSet" | "StatefulSet" | "DaemonSet" | "Job", "Pod")
+            );
+        if let Some(reference) = &mut items[index].owner {
+            reference.resolved = resolved;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn reference(kind: &str, id: &str) -> Value {
+        json!({"apiVersion":"apps/v1","kind":kind,"uid":id,"name":id,"controller":true})
+    }
+
+    fn resource(kind: &str, id: &str, refs: Vec<Value>) -> Workload {
+        let pod = json!({"containers":[{"name":"app"}]});
+        let template = json!({"template":{"spec":pod}});
+        let spec = match kind {
+            "Pod" => pod,
+            "CronJob" => json!({"jobTemplate":{"spec":template}}),
+            _ => template,
+        };
+        let item = serde_json::from_value(json!({
+            "metadata":{"uid":id,"name":id,"namespace":"team","ownerReferences":refs},
+            "spec":spec
+        }))
+        .unwrap();
+        normalize(kind, item).unwrap()
+    }
+
+    #[test]
+    fn resolves_native_chains_in_any_order() {
+        for (root, middle) in [("Deployment", "ReplicaSet"), ("CronJob", "Job")] {
+            let mut secondary = reference("Job", "other");
+            secondary["controller"] = json!(false);
+            let mut items = vec![
+                resource(
+                    "Pod",
+                    "unrelated-name",
+                    vec![secondary, reference(middle, "b")],
+                ),
+                resource(middle, "b", vec![reference(root, "a")]),
+                resource(root, "a", vec![]),
+            ];
+            resolve_owners(&mut items);
+            assert!(items[0].owner.as_ref().unwrap().resolved);
+            assert!(items[1].owner.as_ref().unwrap().resolved);
+            assert!(items[2].owner.is_none());
+        }
+        for kind in ["StatefulSet", "DaemonSet"] {
+            let mut items = vec![
+                resource(kind, "a", vec![]),
+                resource("Pod", "b", vec![reference(kind, "a")]),
+            ];
+            resolve_owners(&mut items);
+            assert!(items[1].owner.as_ref().unwrap().resolved);
+        }
+    }
+
+    #[test]
+    fn missing_recreated_foreign_and_invalid_owners_are_not_linked() {
+        let mut foreign = resource("ReplicaSet", "foreign", vec![]);
+        foreign.namespace = "other".into();
+        let mut old = reference("ReplicaSet", "current");
+        old["uid"] = json!("deleted");
+        let mut secondary = reference("ReplicaSet", "current");
+        secondary["controller"] = json!(false);
+        let mut items = vec![
+            resource("Pod", "a", vec![old]),
+            resource("Pod", "b", vec![reference("ReplicaSet", "foreign")]),
+            resource("Pod", "c", vec![reference("Job", "current")]),
+            resource("Pod", "d", vec![reference("Pod", "d")]),
+            resource("Pod", "current-123", vec![secondary]),
+            resource("ReplicaSet", "current", vec![]),
+            foreign,
+        ];
+        resolve_owners(&mut items);
+        assert!(
+            items[..4]
+                .iter()
+                .all(|i| !i.owner.as_ref().unwrap().resolved)
+        );
+        assert!(items[4].owner.is_none());
+    }
 }

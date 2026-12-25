@@ -202,6 +202,7 @@ mod tests {
                     workloads: None,
                     observed_at: None,
                     stale: false,
+                    synchronization: Default::default(),
                 })
             }
         }

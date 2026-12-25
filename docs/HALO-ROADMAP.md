@@ -36,7 +36,7 @@ Existing setup is based on previously reported successful validations; this docu
 | Milestone | Deliverable | Status |
 |---|---|---|
 | P1.1 | Rust/Axum workspace, configuration, API health, Kubernetes client, console and CI | Complete |
-| P1.2 | Cluster/node/namespace/workload inventory and owner relationships | In progress |
+| P1.2 | Cluster/node/namespace/workload inventory and owner relationships | Complete |
 | P1.3 | Current CPU/memory metrics, resource aggregation, bounded recent history | Planned |
 | P1.4 | Project views, pod/container details, logs and events | Planned |
 | P1.5 | Networking and persistent storage inventory | Planned |
@@ -57,14 +57,15 @@ Existing setup is based on previously reported successful validations; this docu
 - [x] P1.2a.2 — Implement namespace discovery, project list and detail APIs, system namespace indicators and dashboard permission states.
 - [x] P1.2a.2 live verification — All nine namespace names and phases matched the project API and dashboard.
 - [x] P1.2b — Discover Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs, pods and containers. Verify project-scoped API and console against live resources.
-- [ ] P1.2c — Resolve controller ownership by UID and owner references.
-- [ ] P1.2d — Derive workload health.
-- [ ] P1.2e — Replace inventory polling with resilient list/watch synchronization.
+- [x] P1.2c — Resolve controller references by UID and display workload trees with separate top-level and pod counts.
+- [x] P1.2d — Derive workload health with reasons and display cluster, project and individual resource indicators.
+- [x] P1.2e implementation — Synchronize nine collections via list/watch with reconnects, relists, polling fallback and per-kind dashboard status.
+- [x] P1.2e live watch verification — Confirmed nine active watches, automatic reconnection and a natural node update after recovery.
 
 ### Completion checklist
 
-- [ ] Inventory automatically reflects resource changes.
-- [ ] Cluster, nodes, projects (namespace-backed) and workload health are visible.
+- [x] Inventory automatically reflects resource changes.
+- [x] Cluster, nodes, projects (namespace-backed) and workload health are visible.
 - [ ] CPU/memory metrics distinguish capacity, allocatable, requests, limits and actual usage.
 - [ ] Authorized container logs and recent events are accessible.
 - [ ] Services, ingress, endpoints, PVs and PVCs are discoverable.
@@ -118,5 +119,13 @@ Existing setup is based on previously reported successful validations; this docu
 | 2026-12-26 | Added list on core namespaces to the dedicated halo-reader ClusterRole. The existing binding and node permission were unchanged. The next refresh discovered nine Active namespaces. Verified the restricted GET, cluster summary, all nine project details and three system labels in the console. |
 | 2026-12-26 | P1.2b complete. Approved list-only RBAC extension verified for seven additional collections. Matched 47 controllers and 20 pods by UID, namespace, name and image across nine projects. Verified Xenon details and dashboard. CronJobs were empty on the cluster and covered by a synthetic test. |
 | 2026-12-26 | 17 Rust and 8 web tests passed, along with formatting, lint and builds. Controller counts include ReplicaSets. Ownership and derived health remain pending. |
+| 2026-12-26 | P1.2c complete. Compared 68 resources across nine projects with restricted GETs. All 49 controller links matched and 19 roots remained. Verified both Xenon trees in the browser. No RBAC or cluster changes. |
+| 2026-12-26 | 19 Rust and 10 web tests passed, including offline CronJob ownership, unresolved references, namespace isolation, replaced UIDs and scaled-down revisions. |
+| 2026-12-26 | P1.2d verified with read-only comparisons across 68 resources and nine projects. All 19 top-level workloads were Healthy, including three completed Jobs. Seventeen scaled-down ReplicaSets were Suspended. Verified dashboard and Xenon health reasons. No cluster or RBAC changes. |
+| 2026-12-26 | 24 Rust and 12 web tests passed, including synthetic rollouts, failures, missing signals, suspended jobs, CronJobs, ownership-aware totals and partial coverage. Formatting, lint and builds passed. |
+| 2026-12-26 | P1.2e implementation verified locally. 28 Rust and 13 web tests passed, covering event updates, bookmarks, disconnects, expired versions, denied watches and recovery. |
+| 2026-12-26 | Live node watch returned 403. All nine collections fell back to polling. Confirmed refresh, one node, nine projects, 68 resources and 49 controller links with restricted reads. Proposed adding only `watch` to the existing three rules in deploy/read-only-rbac.yaml. No cluster or RBAC changes. |
+| 2026-12-26 | P1.2e and P1.2 complete. With approval, added only `watch` to the three existing halo-reader rules and renewed the short-lived token. Dashboard showed 9/9 watches, one ready node, nine projects and 68 inventory items. All 28 Rust tests passed. |
+| 2026-12-26 | Closed all nine Kubernetes connections in an isolated local Halo process. All nine entered reconnecting, marked the snapshot stale and recovered automatically in about 1.3 seconds. An independent watch saw a natural node MODIFIED event. Both the dashboard backend and recovered reader advanced at 02:57:21 IST. Readiness returned 200. No workloads changed for testing. |
 
 Update milestone status to Planned, In progress, Blocked or Complete as work advances. Mark completed only after verification; record important decisions and blockers alongside dated progress entries.

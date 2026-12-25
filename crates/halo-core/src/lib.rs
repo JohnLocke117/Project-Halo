@@ -18,6 +18,7 @@ pub struct ClusterSummary {
     /// RFC 3339 timestamp for live observations.
     pub observed_at: Option<String>,
     pub stale: bool,
+    pub synchronization: std::collections::BTreeMap<String, SyncState>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -47,6 +48,9 @@ pub struct Workload {
     pub name: String,
     pub uid: String,
     pub kind: String,
+    pub owner: Option<Controller>,
+    pub health: Health,
+    pub health_reason: &'static str,
     pub desired: Option<i32>,
     pub ready: Option<i32>,
     pub schedule: Option<String>,
@@ -54,6 +58,25 @@ pub struct Workload {
     pub phase: Option<String>,
     pub node: Option<String>,
     pub containers: Vec<ContainerInfo>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Health {
+    Healthy,
+    Progressing,
+    Degraded,
+    Unavailable,
+    Suspended,
+    Unknown,
+}
+
+/// Only the controlling reference defines a workload's place in the tree.
+#[derive(Clone, Debug, Serialize)]
+pub struct Controller {
+    pub uid: String,
+    pub name: String,
+    pub kind: String,
+    pub resolved: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -111,4 +134,15 @@ pub struct Project {
     pub display_name: String,
     pub system: bool,
     pub phase: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncState {
+    Connecting,
+    Watching,
+    Polling,
+    Reconnecting,
+    Forbidden,
+    Unavailable,
 }

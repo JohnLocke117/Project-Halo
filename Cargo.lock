@@ -349,6 +349,7 @@ dependencies = [
 name = "halo-kubernetes"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "halo-core",
  "http",
  "jiff",
