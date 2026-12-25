@@ -6,34 +6,109 @@ pub trait InventoryProvider: Send + Sync {
     fn cluster(&self) -> Option<ClusterSummary>;
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClusterSummary {
     pub name: String,
     pub mode: Mode,
     pub nodes: NodeCounts,
-    pub namespaces: usize,
-    pub workloads: WorkloadCounts,
-    /// RFC 3339 timestamp for live observations. Fixtures have no observation time.
+    pub projects: Projects,
+    pub namespaces: Option<usize>,
+    pub workloads: Option<Workloads>,
+    /// RFC 3339 timestamp for live observations.
     pub observed_at: Option<String>,
     pub stale: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
-    Mock,
+    Kubernetes,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct NodeCounts {
     pub total: usize,
     pub ready: usize,
+    pub items: Vec<NodeInfo>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct WorkloadCounts {
-    pub total: usize,
-    pub healthy: usize,
-    pub degraded: usize,
+#[derive(Clone, Debug, Serialize)]
+pub struct Workloads {
+    pub items: Vec<Workload>,
+    pub forbidden: Vec<String>,
+    pub unavailable: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Workload {
+    pub namespace: String,
+    pub name: String,
+    pub uid: String,
+    pub kind: String,
+    pub desired: Option<i32>,
+    pub ready: Option<i32>,
+    pub schedule: Option<String>,
+    pub suspended: Option<bool>,
+    pub phase: Option<String>,
+    pub node: Option<String>,
+    pub containers: Vec<ContainerInfo>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ContainerInfo {
+    pub name: String,
+    pub image: Option<String>,
+    pub kind: String,
+    pub ready: Option<bool>,
+    pub restarts: Option<i32>,
+    pub state: Option<String>,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeInfo {
+    pub name: String,
+    pub internal_ips: Vec<String>,
+    pub roles: Vec<String>,
+    pub ready: Option<bool>,
+    pub conditions: Vec<Condition>,
+    pub capacity: Resources,
+    pub allocatable: Resources,
+    pub os_image: Option<String>,
+    pub kernel: Option<String>,
+    pub runtime: Option<String>,
+    pub kubelet: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Condition {
+    pub name: String,
+    pub status: String,
+}
+
+/// Kubernetes quantities, preserved exactly as reported by the node.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Resources {
+    pub cpu: Option<String>,
+    pub memory: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum Projects {
+    Ready { items: Vec<Project> },
+    Forbidden,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub namespace: String,
+    pub display_name: String,
+    pub system: bool,
+    pub phase: Option<String>,
 }

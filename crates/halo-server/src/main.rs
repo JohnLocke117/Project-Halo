@@ -1,7 +1,8 @@
 mod config;
-mod mock;
 mod routes;
 
+use config::Mode;
+use halo_kubernetes::Kubernetes;
 use tokio::{net::TcpListener, signal};
 
 #[tokio::main]
@@ -9,10 +10,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
-    let address = config::bind_address()?;
+    let (address, mode) = config::load()?;
+    let (app, source) = match mode {
+        Mode::Kubeconfig { path, context } => (
+            routes::router(Kubernetes::from_file(&path, &context).await?),
+            "kubeconfig",
+        ),
+        Mode::InCluster => (
+            routes::router(Kubernetes::in_cluster().await?),
+            "in-cluster",
+        ),
+    };
     let listener = TcpListener::bind(address).await?;
-    tracing::info!(%address, mode = "mock", "Halo listening");
-    axum::serve(listener, routes::router(mock::MockInventory))
+    tracing::info!(%address, mode = source, "Halo listening");
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())
