@@ -25,7 +25,7 @@ Use this document as the implementation brief. First inspect the repository, exi
 - Modular monolith: one backend executable, one frontend application. No database, queue, custom agent, external metrics store or microservice architecture in Phase 1.
 - Suggested Rust workspace: halo-core (domain models/services/interfaces), halo-kubernetes (adapter, resource watchers, mapping, metrics/log/event access), halo-telemetry (bounded metrics buffer and aggregation), halo-server (Axum routes/config/wiring). Start smaller if helpful, retaining logical boundaries. Frontend under apps/web. Deployment packaging under deploy/.
 - Kubernetes remains the source of truth for actual state, Git for desired state, Argo CD for reconciliation. Do not mirror authoritative Kubernetes objects into persistent Halo storage.
-- Provide a provider boundary with real Kubernetes and deterministic mock implementations. Mock mode must not contact Kubernetes or require credentials.
+- Use Kubernetes as the sole runtime provider. Use synthetic responses only in offline tests.
 - Prefer Kubernetes list/watch with kube-rs watchers/reflectors for the current resource inventory. Keep bounded in-memory state, handle relist/reconnect and cancellation, and expose initialization/freshness information. A simple direct API prototype is acceptable before the watcher layer.
 - Poll Kubernetes Metrics API approximately every 15–30 seconds (configurable), retain a bounded rolling window of samples (e.g. 30 minutes), and distinguish unavailable data from zero. Use supported API versions discovered from the target cluster.
 - REST API under /api/v1; SSE for live container logs. Regular query refresh for the frontend. Avoid WebSockets unless a demonstrated requirement arises.
@@ -60,7 +60,7 @@ Use this document as the implementation brief. First inspect the repository, exi
 ### Web console
 - Overview, Compute, Projects, Workloads, Networking, Storage, Events.
 - Project/workload drilldowns, metrics cards, charts, status indicators, tables, filters, logs.
-- Show loading, empty, stale, permission-denied, partial-data and cluster-unavailable states. Identify mock mode clearly.
+- Show loading, empty, stale, permission-denied, partial-data and cluster-unavailable states.
 
 ## API contract guidance
 
@@ -85,16 +85,16 @@ Exact DTOs and paths can evolve. Use structured errors, timestamps and data fres
 
 ## Implementation order
 
-1. Inspect repo and existing conventions. Create plan and foundation: Rust workspace, configuration, API skeleton, mock provider, client/auth setup strategy, basic tests and frontend shell.
+1. Inspect repo and existing conventions. Create plan and foundation: Rust workspace, configuration, API skeleton, client/auth setup strategy, basic tests and frontend shell.
 2. Implement cluster/node/namespace/workload inventory, owner relationships and normalized response models; then watcher/cache layer and health derivation.
 3. Implement metrics sampling, aggregation and bounded history with unit tests.
 4. Implement logs/events, networking and storage inventory.
-5. Implement console against API contract, mock data, query refreshing and stale/error states. Keep UI modular for the future UI kit.
-6. Add integration tests, mock end-to-end tests, read-only RBAC verification, container images/CI and proposed GitOps manifests. Verify actual cluster behavior only with approved restricted credentials.
+5. Implement console against API contract, live inventory, query refreshing and stale/error states. Keep UI modular for the future UI kit.
+6. Add integration tests, offline integration coverage, read-only RBAC verification, container images/CI and proposed GitOps manifests. Verify actual cluster behavior only with approved restricted credentials.
 
 ## Definition of done
 
-- API and console run locally in mock mode and support configured read-only Kubernetes access.
+- API and console run locally with explicit read-only Kubernetes access.
 - Discovery and resource changes are reflected; workload and node health are intelligible.
 - Metrics roughly agree with contemporaneous kubectl top samples; aggregation avoids double counting.
 - Authorized logs/events, network and storage inventory are visible.
@@ -108,4 +108,4 @@ No workload restart, scale, delete, apply or provisioning; no node drain/shutdow
 
 ## Start here
 
-Begin by inspecting the repository and preparing the concrete technical plan for the first milestone. Establish a working Rust API with configuration, health endpoints, mock inventory and a clear Kubernetes adapter boundary. Implement and test incrementally; keep the roadmap updated with actual progress rather than marking unverified features complete.
+Begin by inspecting the repository and preparing the concrete technical plan for the first milestone. Establish a working Rust API with configuration, health endpoints, live inventory and a clear Kubernetes adapter boundary. Implement and test incrementally; keep the roadmap updated with actual progress rather than marking unverified features complete.
